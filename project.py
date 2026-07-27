@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from abc import ABC, abstractmethod
+import httpx
 
 
 @dataclass(frozen=True)
@@ -22,3 +24,23 @@ class JobPosting:
     tags: tuple[str, ...] = ()
     job_type: str | None = None
     category: str | None = None
+
+
+class JobSource(ABC):
+    """Contract for scraping a remote job board."""
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Short identifier, e.g. 'remoteok' or 'remotive'."""
+        ...
+
+    @abstractmethod
+    async def search(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        **kwargs,
+    ) -> list[JobPosting]:
+        """Fetch job listings matching the query from this source."""
+        ...
