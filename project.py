@@ -1,6 +1,23 @@
 from dataclasses import dataclass
-from abc import ABC, abstractmethod
+
 import httpx
+from rich import box
+from rich.console import Console
+from rich.prompt import Prompt
+from rich.table import Table
+
+
+async def main():
+    console = Console()
+    query = Prompt.ask(
+        "[bold #e6b450]Search for a job[/] [bold cyan](leave blank to show all)[/]",
+        console=console,
+    )
+    async with httpx.AsyncClient() as client:
+        res = await search(client, api_url="https://remoteok.com/api")
+        jobs = parse_jobs(res)
+    jobs = filter_jobs(jobs, query)
+    render_jobs(jobs, console)
 
 
 @dataclass(frozen=True)
@@ -26,84 +43,108 @@ class JobPosting:
     category: str | None = None
 
 
-class JobSource(ABC):
-    """Contract for scraping a remote job board."""
-
-    @property
-    @abstractmethod
-    def name(self) -> str:
-        """Short identifier, e.g. 'remoteok' or 'remotive'."""
-        ...
-
-    @abstractmethod
-    async def search(
-        self,
-        client: httpx.AsyncClient,
-        query: str,
-        **kwargs,
-    ) -> list[JobPosting]:
-        """Fetch job listings matching the query from this source."""
-        ...
+async def search(client: httpx.AsyncClient, api_url: str) -> list[dict]:
+    response = await client.get(url=api_url, timeout=15.0)
+    response.raise_for_status()
+    return response.json()
 
 
-class RemoteOKSource(JobSource):
-    API_URL = "https://remoteok.com/api"
+def parse_job(raw: dict) -> JobPosting | None:
+    """Convert a raw RemoteOK job dict into a JobPosting. Skip if critical fields are missing."""
 
-    @property
-    def name(self) -> str:
-        return "remoteok"
+    title = raw.get("position", "").strip()
+    url = raw.get("apply_url", "").strip()
 
-    async def search(
-        self,
-        client: httpx.AsyncClient,
-        query: str,
-        **kwargs,
-    ) -> list[JobPosting]:
-        """Fetch jobs from RemoteOK and filter by query locally."""
-        # Fetch raw data
-        response = await client.get(self.API_URL, timeout=15.0)
-        response.raise_for_status()  # caller handles errors via gather(return_exceptions=True)
+    # Skip malformed entries: no title or no URL
+    if not title or not url:
+        return None
 
-        data = response.json()  # Response is a list: [0]=legal notice, [1..n]=job
-        jobs = [self._parse_job(item) for item in data[1:]]
-        jobs = [j for j in jobs if j is not None]
+    # RemoteOK returns 0 when salary is not specified
+    salary_min = raw.get("salary_min") or None
+    salary_max = raw.get("salary_max") or None
 
-        # Local filter — RemoteOK API doesn't support ?query=
-        if query:
-            query_lower = query.lower()
-            jobs = [
-                j
-                for j in jobs
-                if query_lower in j.title.lower()
-                or query_lower in j.company.lower()
-                or any(query_lower in tag.lower() for tag in j.tags)
-            ]
+    return JobPosting(
+        title=title,
+        company=raw.get("company", ""),
+        location=raw.get("location", ""),
+        source="remoteok",
+        url=url,
+        description=raw.get("description"),
+        salary_min=salary_min,
+        salary_max=salary_max,
+        posted_date=raw.get("date"),
+        tags=tuple(raw.get("tags", [])),
+    )
 
-        return jobs
 
-    def _parse_job(self, raw: dict) -> JobPosting | None:
-        """Convert a raw RemoteOK job dict into a JobPosting. Skip if critical fields are missing."""
+def parse_jobs(data: list[dict]) -> list[JobPosting]:
+    """Convert a list of RemoteOK job dicts into a JobPosting list"""
 
-        title = raw.get("position", "").strip()
-        url = raw.get("apply_url", "").strip()
+    jobs = [parse_job(item) for item in data[1:]]
+    jobs = [j for j in jobs if j is not None]
+    return jobs
 
-        # Skip malformed entries: no title or no URL
-        if not title or not url:
-            return None
 
-        # RemoteOK returns 0 when salary is not specified
-        salary_min = raw.get("salary_min") or None
-        salary_max = raw.get("salary_max") or None
+def filter_jobs(jobs: list[JobPosting], query: str) -> list[JobPosting]:
+    """Filter by query locally, RemoteOk API doesn't support ?query="""
+    if query:
+        query_lower = query.lower()
+        jobs = [
+            j
+            for j in jobs
+            if query_lower in j.title.lower()
+            or query_lower in j.company.lower()
+            or any(query_lower in tag.lower() for tag in j.tags)
+        ]
 
-        return JobPosting(
-            title=title,
-            company=raw.get("company", ""),
-            location=raw.get("location", ""),
-            source=self.name,
-            url=url,
-            description=raw.get("description"),
-            salary_min=salary_min,
-            salary_max=salary_max,
-            posted_date=raw.get("date"),
-            tags=tuple(raw.get("tags", [])),
+    return jobs
+
+
+def render_jobs(jobs: list[JobPosting], console: Console) -> None:
+    """Render a list of JobPosting as a Table"""
+    table = Table(
+        title=f"[bold #e6b450]{len(jobs)} Jobs[/]",
+        box=box.ROUNDED,
+        border_style="#e6b450",
+        header_style="bold cyan",
+    )
+    table.add_column("Title", style="bold")
+    table.add_column("Company", style="white")
+    table.add_column("Location", style="dim")
+    table.add_column("Salary", style="green")
+    table.add_column("Tags", style="yellow")
+
+    for job in jobs:
+        table.add_row(
+            job.title,
+            job.company or "Unknown",
+            job.location or "Unknown",
+            format_salary(job),
+            format_tags(job),
         )
+    console.print(table)
+
+
+def format_salary(job: JobPosting) -> str:
+    """Formats salary values into a readable string"""
+    if job.salary_min and job.salary_max:
+        return f"{job.salary_min}$ / {job.salary_max}$"
+    elif job.salary_min:
+        return f"{job.salary_min}$"
+    elif job.salary_max:
+        return f"{job.salary_max}$"
+    elif job.salary_raw:
+        return job.salary_raw
+    else:
+        return "Unknown"
+
+
+def format_tags(job: JobPosting) -> str:
+    """Joins tags into a comma-separated string"""
+    return ", ".join(job.tags) if job.tags else "N/A"
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    asyncio.run(main())
