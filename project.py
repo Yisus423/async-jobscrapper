@@ -13,9 +13,10 @@ async def main():
         "[bold #e6b450]Search for a job[/] [bold cyan](leave blank to show all)[/]",
         console=console,
     )
-    async with httpx.AsyncClient() as client:
-        res = await search(client, api_url="https://remoteok.com/api")
-        jobs = parse_jobs(res)
+    with console.status("[bold green]Fetching jobs...", spinner="earth"):
+        async with httpx.AsyncClient() as client:
+            res = await search(client, api_url="https://remoteok.com/api")
+            jobs = parse_jobs(res)
     jobs = filter_jobs(jobs, query)
     render_jobs(jobs, console)
 
