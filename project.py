@@ -113,14 +113,16 @@ def render_jobs(jobs: list[JobPosting], console: Console) -> None:
         border_style="#e6b450",
         header_style="bold cyan",
     )
+    table.add_column("Id", style="dim", justify="right")
     table.add_column("Title", style="bold")
     table.add_column("Company", style="white")
     table.add_column("Location", style="dim")
     table.add_column("Salary", style="green")
     table.add_column("Tags", style="yellow")
 
-    for job in jobs:
+    for idx, job in enumerate(jobs, start=1):
         table.add_row(
+            str(idx),
             job.title,
             job.company or "Unknown",
             job.location or "Unknown",
