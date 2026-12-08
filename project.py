@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import httpx
 from rich import box
 from rich.console import Console
-from rich.prompt import Prompt
+from rich.prompt import Prompt, IntPrompt
 from rich.table import Table
 
 
@@ -23,6 +23,22 @@ async def main():
         return
 
     render_jobs(jobs, console)
+    valid_ids = [str(i) for i in range(1, len(jobs) + 1)] + ["0"]
+    id = IntPrompt.ask(
+        "[bold #e6b450]Enter a job Id to see the link[/] [bold cyan](or 0 to exit)[/]",
+        choices=valid_ids,
+        show_choices=False,
+        show_default=False,
+        default="0",
+        console=console,
+    )
+    if id == "0":
+        console.print("[dim]Goodbye![/]")
+        return
+    selected_job = jobs[id - 1]
+    console.print(
+        f"[bold #e6b450]URL:[/][link={selected_job.url}]{selected_job.url}[/link]"
+    )
 
 
 @dataclass(frozen=True)
