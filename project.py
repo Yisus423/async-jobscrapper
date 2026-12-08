@@ -18,6 +18,10 @@ async def main():
             res = await search(client, api_url="https://remoteok.com/api")
             jobs = parse_jobs(res)
     jobs = filter_jobs(jobs, query)
+    if not jobs:
+        console.print("[bold red]No jobs found for that query.[/]")
+        return
+
     render_jobs(jobs, console)
 
 
